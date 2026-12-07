@@ -1,140 +1,99 @@
 const express = require('express');
 const http = require('http');
-const WebSocket = require('ws');
 const path = require('path');
+const { Server } = require('socket.io');
 const { WebcastPushConnection } = require('tiktok-live-connector');
 
 const app = express();
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ server });
-
-app.use(express.static(path.join(__dirname, 'public')));
+const io = new Server(server, { cors: { origin: '*' } });
 
 app.get('/', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  res.sendFile(path.join(__dirname, 'index.html'));
 });
 
-function broadcast(data) {
-  const payload = JSON.stringify(data);
-  wss.clients.forEach((client) => {
-    if (client.readyState === WebSocket.OPEN) {
-      client.send(payload);
-    }
-  });
-}
+app.use(express.static(__dirname));
 
-let tiktokConnection = null;
-let currentUsername = null;
+let activeTikTok = null;
+let currentUsername = '';
 
-function connectTikTok(username) {
-  const cleanUser = username.replace(/^@/, '').trim();
-  if (!cleanUser) return;
-
-  if (tiktokConnection) {
-    try {
-      tiktokConnection.disconnect();
-    } catch (e) {}
-    tiktokConnection = null;
+io.on('connection', (socket) => {
+  if (currentUsername) {
+    socket.emit('status', { connected: true, username: currentUsername });
   }
 
-  currentUsername = cleanUser;
-  broadcast({ type: 'status', status: 'connecting', username: cleanUser });
+  socket.on('connect_tiktok', async (rawUsername) => {
+    const username = String(rawUsername || '').replace(/^@/, '').trim();
+    if (!username) {
+      socket.emit('status', { connected: false, error: 'Digite um @ válido.' });
+      return;
+    }
 
-  tiktokConnection = new WebcastPushConnection(cleanUser, {
-    processInitialData: false,
-    enableExtendedGiftInfo: true,
-    enableWebsocketUpgrade: true,
-    requestPollingIntervalMs: 1000
-  });
+    if (activeTikTok) {
+      try { activeTikTok.disconnect(); } catch (e) {}
+      activeTikTok = null;
+    }
 
-  tiktokConnection
-    .connect()
-    .then((state) => {
-      console.log(`Conectado na live de @${cleanUser} (Room: ${state.roomId})`);
-      broadcast({ type: 'status', status: 'connected', username: cleanUser });
-    })
-    .catch((err) => {
-      console.error('Erro ao conectar TikTok:', err?.message || err);
-      broadcast({
-        type: 'status',
-        status: 'error',
-        message: 'Live nao encontrada ou offline. Verifique o @ e tente novamente.'
+    currentUsername = username;
+    const tiktok = new WebcastPushConnection(username, {
+      processInitialData: false,
+      enableExtendedGiftInfo: true
+    });
+
+    activeTikTok = tiktok;
+
+    tiktok.connect()
+      .then(() => {
+        io.emit('status', { connected: true, username });
+      })
+      .catch((err) => {
+        io.emit('status', {
+          connected: false,
+          error: 'Não foi possível conectar. Verifique se a live está aberta agora.'
+        });
+      });
+
+    tiktok.on('chat', (data) => {
+      io.emit('tiktok_event', {
+        type: 'chat',
+        user: data.uniqueId || data.nickname || 'Viewer',
+        pic: data.profilePictureUrl || '',
+        comment: data.comment || ''
       });
     });
 
-  tiktokConnection.on('chat', (data) => {
-    broadcast({
-      type: 'chat',
-      userId: data.userId || data.uniqueId,
-      uniqueId: data.uniqueId,
-      nickname: data.nickname || data.uniqueId,
-      profilePictureUrl: data.profilePictureUrl || '',
-      comment: data.comment || ''
+    tiktok.on('like', (data) => {
+      io.emit('tiktok_event', {
+        type: 'like',
+        user: data.uniqueId || data.nickname || 'Viewer',
+        pic: data.profilePictureUrl || '',
+        count: data.likeCount || 1
+      });
     });
-  });
 
-  tiktokConnection.on('like', (data) => {
-    broadcast({
-      type: 'like',
-      userId: data.userId || data.uniqueId,
-      uniqueId: data.uniqueId,
-      nickname: data.nickname || data.uniqueId,
-      profilePictureUrl: data.profilePictureUrl || '',
-      likeCount: data.likeCount || 1
+    tiktok.on('social', (data) => {
+      const action = String(data.displayType || '').toLowerCase();
+      io.emit('tiktok_event', {
+        type: action.includes('share') ? 'share' : 'follow',
+        user: data.uniqueId || data.nickname || 'Viewer',
+        pic: data.profilePictureUrl || ''
+      });
     });
-  });
 
-  tiktokConnection.on('follow', (data) => {
-    broadcast({
-      type: 'follow',
-      userId: data.userId || data.uniqueId,
-      uniqueId: data.uniqueId,
-      nickname: data.nickname || data.uniqueId,
-      profilePictureUrl: data.profilePictureUrl || ''
+    tiktok.on('gift', (data) => {
+      if (data.giftType === 1 && !data.repeatEnd) return;
+      io.emit('tiktok_event', {
+        type: 'gift',
+        user: data.uniqueId || data.nickname || 'Viewer',
+        pic: data.profilePictureUrl || '',
+        giftName: data.giftName || 'Presente',
+        diamonds: (data.diamondCount || 1) * (data.repeatCount || 1)
+      });
     });
-  });
 
-  tiktokConnection.on('share', (data) => {
-    broadcast({
-      type: 'share',
-      userId: data.userId || data.uniqueId,
-      uniqueId: data.uniqueId,
-      nickname: data.nickname || data.uniqueId,
-      profilePictureUrl: data.profilePictureUrl || ''
+    tiktok.on('streamEnd', () => {
+      io.emit('status', { connected: false, error: 'A live foi encerrada.' });
     });
-  });
-
-  tiktokConnection.on('gift', (data) => {
-    if (data.giftType === 1 && !data.repeatEnd) return;
-    broadcast({
-      type: 'gift',
-      userId: data.userId || data.uniqueId,
-      uniqueId: data.uniqueId,
-      nickname: data.nickname || data.uniqueId,
-      profilePictureUrl: data.profilePictureUrl || '',
-      giftName: data.giftName || 'Presente',
-      diamondCount: (data.diamondCount || 1) * (data.repeatCount || 1),
-      repeatCount: data.repeatCount || 1
-    });
-  });
-
-  tiktokConnection.on('streamEnd', () => {
-    broadcast({ type: 'status', status: 'disconnected', message: 'A live foi encerrada.' });
-  });
-}
-
-wss.on('connection', (ws) => {
-  if (currentUsername) {
-    ws.send(JSON.stringify({ type: 'status', status: 'ready', username: currentUsername }));
-  }
-
-  ws.on('message', (msg) => {
-    try {
-      const data = JSON.parse(msg.toString());
-      if (data.action === 'connect' && data.username) {
-        connectTikTok(data.username);
-      }
-    } catch (e) {}
   });
 });
 
