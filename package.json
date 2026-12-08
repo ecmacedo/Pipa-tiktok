@@ -1,14 +1,13 @@
 {
-  "name": "pipa-neon-tiktok-live",
+  "name": "pipa-neon-live",
   "version": "1.0.0",
-  "description": "Jogo de Pipa Neon 100% automatico para Live do TikTok",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
     "express": "^4.18.2",
-    "tiktok-live-connector": "^1.2.3",
-    "ws": "^8.16.0"
+    "socket.io": "^4.7.2",
+    "tiktok-live-connector": "^1.2.1"
   }
 }
