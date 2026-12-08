@@ -1,42 +1,51 @@
-const express = require('express');
 const http = require('http');
+const fs = require('fs');
 const path = require('path');
-const { Server } = require('socket.io');
 
-const app = express();
-const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: '*' } });
+const PORT = Number(process.env.PORT) || 10000;
+const DEFAULT_USER = 'everton.celestino3';
 
-app.get('/', (req, res) => {
-  res.sendFile(path.join(__dirname, 'index.html'));
-});
-
-app.use(express.static(__dirname));
-
-let WebcastPushConnection = null;
-try {
-  ({ WebcastPushConnection } = require('tiktok-live-connector'));
-} catch (err) {
-  console.error('Aviso ao carregar tiktok-live-connector:', err.message);
-}
-
-let activeTikTok = null;
-let currentUsername = '';
-
-io.on('connection', (socket) => {
-  if (currentUsername) {
-    socket.emit('status', { connected: true, username: currentUsername });
+const server = http.createServer((req, res) => {
+  if (req.url === '/health') {
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end('OK');
+    return;
   }
 
-  socket.on('connect_tiktok', async (rawUsername) => {
-    const username = String(rawUsername || '').replace(/^@/, '').trim();
-    if (!username) {
-      socket.emit('status', { connected: false, error: 'Digite um @ válido.' });
+  const filePath = path.join(__dirname, 'index.html');
+  fs.readFile(filePath, (err, content) => {
+    if (err) {
+      res.writeHead(500, { 'Content-Type': 'text/plain' });
+      res.end('Erro ao carregar index.html');
       return;
     }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(content);
+  });
+});
 
+server.listen(PORT, '0.0.0.0', () => {
+  console.log('Servidor online na porta ' + PORT);
+});
+
+try {
+  const { Server } = require('socket.io');
+  const io = new Server(server, { cors: { origin: '*' } });
+
+  let WebcastPushConnection = null;
+  try {
+    ({ WebcastPushConnection } = require('tiktok-live-connector'));
+  } catch (e) {
+    console.error('Conector TikTok:', e.message);
+  }
+
+  let activeTikTok = null;
+  let currentUsername = '';
+
+  function startTikTok(rawUsername, targetSocket) {
+    const username = String(rawUsername || DEFAULT_USER).replace(/^@/, '').trim();
     if (!WebcastPushConnection) {
-      socket.emit('status', { connected: false, error: 'Conector indisponível no servidor.' });
+      (targetSocket || io).emit('status', { connected: false, error: 'Conector indisponível.' });
       return;
     }
 
@@ -50,17 +59,17 @@ io.on('connection', (socket) => {
       processInitialData: false,
       enableExtendedGiftInfo: true
     });
-
     activeTikTok = tiktok;
 
     tiktok.connect()
       .then(() => {
         io.emit('status', { connected: true, username });
       })
-      .catch(() => {
+      .catch((err) => {
+        console.error('Erro TikTok:', err);
         io.emit('status', {
           connected: false,
-          error: 'Não foi possível conectar. Verifique se a live está aberta agora.'
+          error: 'Erro: ' + (err && err.message ? err.message : 'Abra a live de @' + username + ' primeiro')
         });
       });
 
@@ -105,10 +114,19 @@ io.on('connection', (socket) => {
     tiktok.on('streamEnd', () => {
       io.emit('status', { connected: false, error: 'A live foi encerrada.' });
     });
-  });
-});
+  }
 
-const PORT = process.env.PORT || 3000;
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Servidor Pipa Neon rodando na porta ${PORT}`);
-});
+  io.on('connection', (socket) => {
+    if (currentUsername) {
+      socket.emit('status', { connected: true, username: currentUsername });
+    } else {
+      startTikTok(DEFAULT_USER, socket);
+    }
+
+    socket.on('connect_tiktok', (rawUsername) => {
+      startTikTok(rawUsername || DEFAULT_USER, socket);
+    });
+  });
+} catch (err) {
+  console.error('Erro Socket.IO:', err.message);
+}
