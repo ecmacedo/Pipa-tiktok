@@ -3,8 +3,14 @@ const fs = require('fs');
 const path = require('path');
 
 const PORT = Number(process.env.PORT) || 10000;
-const DEFAULT_USER = 'everton.celestino3';
-const SIGN_KEY = process.env.SIGN_API_KEY || '';
+const SIGN_KEY = (process.env.SIGN_API_KEY || '').trim();
+
+process.on('uncaughtException', (err) => {
+  console.error('Erro capturado (servidor mantido vivo):', err.message);
+});
+process.on('unhandledRejection', (err) => {
+  console.error('Rejeicao capturada (servidor mantido vivo):', err);
+});
 
 const server = http.createServer((req, res) => {
   if (req.url === '/health') {
@@ -29,40 +35,52 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log('Servidor online na porta ' + PORT);
 });
 
-try {
-  const { Server } = require('socket.io');
-  const io = new Server(server, { cors: { origin: '*' } });
+const { Server } = require('socket.io');
+const io = new Server(server, {
+  cors: { origin: '*' },
+  transports: ['polling', 'websocket']
+});
 
-  let connectorMod = null;
-  try {
-    connectorMod = require('tiktok-live-connector');
-    if (connectorMod.SignConfig && SIGN_KEY) {
-      connectorMod.SignConfig.apiKey = SIGN_KEY;
-    }
-  } catch (e) {
-    console.error('Conector TikTok:', e.message);
+let connectorMod = null;
+try {
+  connectorMod = require('tiktok-live-connector');
+  if (connectorMod.SignConfig && SIGN_KEY) {
+    connectorMod.SignConfig.apiKey = SIGN_KEY;
+  }
+} catch (e) {
+  console.error('Conector TikTok:', e.message);
+}
+
+const TikTokConn = connectorMod
+  ? (connectorMod.TikTokLiveConnection || connectorMod.WebcastPushConnection)
+  : null;
+
+let activeTikTok = null;
+let currentUsername = '';
+
+io.on('connection', (socket) => {
+  if (currentUsername) {
+    socket.emit('status', { connected: true, username: currentUsername });
   }
 
-  const TikTokConn = connectorMod
-    ? (connectorMod.TikTokLiveConnection || connectorMod.WebcastPushConnection)
-    : null;
+  socket.on('connect_tiktok', async (rawUsername) => {
+    const username = String(rawUsername || 'everton.celestino3').replace(/^@/, '').trim();
+    if (!username) {
+      socket.emit('status', { connected: false, error: 'Digite um @ válido.' });
+      return;
+    }
 
-  let activeTikTok = null;
-  let currentUsername = '';
-
-  function startTikTok(rawUsername, targetSocket) {
-    const username = String(rawUsername || DEFAULT_USER).replace(/^@/, '').trim();
     if (!TikTokConn) {
-      (targetSocket || io).emit('status', { connected: false, error: 'Conector indisponível.' });
+      socket.emit('status', { connected: false, error: 'Conector indisponível.' });
       return;
     }
 
     if (activeTikTok) {
-      try { activeTikTok.disconnect(); } catch (e) {}
+      try { await activeTikTok.disconnect(); } catch (e) {}
       activeTikTok = null;
+      currentUsername = '';
     }
 
-    currentUsername = username;
     const options = {
       processInitialData: false,
       enableExtendedGiftInfo: true
@@ -74,18 +92,9 @@ try {
     const tiktok = new TikTokConn(username, options);
     activeTikTok = tiktok;
 
-    tiktok.connect()
-      .then(() => {
-        console.log('Conectado com sucesso na live de @' + username);
-        io.emit('status', { connected: true, username });
-      })
-      .catch((err) => {
-        console.error('Erro TikTok:', err);
-        io.emit('status', {
-          connected: false,
-          error: 'Erro: ' + (err && err.message ? err.message : 'Abra a live de @' + username + ' primeiro')
-        });
-      });
+    tiktok.on('error', (err) => {
+      console.error('Erro interno TikTok:', err);
+    });
 
     tiktok.on('chat', (data) => {
       const u = data.user || data;
@@ -130,21 +139,24 @@ try {
     });
 
     tiktok.on('streamEnd', () => {
+      currentUsername = '';
       io.emit('status', { connected: false, error: 'A live foi encerrada.' });
     });
-  }
 
-  io.on('connection', (socket) => {
-    if (currentUsername) {
-      socket.emit('status', { connected: true, username: currentUsername });
-    } else {
-      startTikTok(DEFAULT_USER, socket);
+    try {
+      await tiktok.connect();
+      currentUsername = username;
+      console.log('Conectado na live de @' + username);
+      io.emit('status', { connected: true, username });
+    } catch (err) {
+      activeTikTok = null;
+      currentUsername = '';
+      const msg = (err && err.message) ? err.message : 'Abra a live de @' + username + ' primeiro';
+      console.error('Falha ao conectar:', msg);
+      socket.emit('status', {
+        connected: false,
+        error: 'Não conectou: ' + msg
+      });
     }
-
-    socket.on('connect_tiktok', (rawUsername) => {
-      startTikTok(rawUsername || DEFAULT_USER, socket);
-    });
   });
-} catch (err) {
-  console.error('Erro Socket.IO:', err.message);
-}
+});
