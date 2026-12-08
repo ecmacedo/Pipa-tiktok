@@ -4,6 +4,7 @@ const path = require('path');
 
 const PORT = Number(process.env.PORT) || 10000;
 const DEFAULT_USER = 'everton.celestino3';
+const SIGN_KEY = process.env.SIGN_API_KEY || '';
 
 const server = http.createServer((req, res) => {
   if (req.url === '/health') {
@@ -32,19 +33,26 @@ try {
   const { Server } = require('socket.io');
   const io = new Server(server, { cors: { origin: '*' } });
 
-  let WebcastPushConnection = null;
+  let connectorMod = null;
   try {
-    ({ WebcastPushConnection } = require('tiktok-live-connector'));
+    connectorMod = require('tiktok-live-connector');
+    if (connectorMod.SignConfig && SIGN_KEY) {
+      connectorMod.SignConfig.apiKey = SIGN_KEY;
+    }
   } catch (e) {
     console.error('Conector TikTok:', e.message);
   }
+
+  const TikTokConn = connectorMod
+    ? (connectorMod.TikTokLiveConnection || connectorMod.WebcastPushConnection)
+    : null;
 
   let activeTikTok = null;
   let currentUsername = '';
 
   function startTikTok(rawUsername, targetSocket) {
     const username = String(rawUsername || DEFAULT_USER).replace(/^@/, '').trim();
-    if (!WebcastPushConnection) {
+    if (!TikTokConn) {
       (targetSocket || io).emit('status', { connected: false, error: 'Conector indisponível.' });
       return;
     }
@@ -55,14 +63,20 @@ try {
     }
 
     currentUsername = username;
-    const tiktok = new WebcastPushConnection(username, {
+    const options = {
       processInitialData: false,
       enableExtendedGiftInfo: true
-    });
+    };
+    if (SIGN_KEY) {
+      options.signApiKey = SIGN_KEY;
+    }
+
+    const tiktok = new TikTokConn(username, options);
     activeTikTok = tiktok;
 
     tiktok.connect()
       .then(() => {
+        console.log('Conectado com sucesso na live de @' + username);
         io.emit('status', { connected: true, username });
       })
       .catch((err) => {
@@ -74,38 +88,42 @@ try {
       });
 
     tiktok.on('chat', (data) => {
+      const u = data.user || data;
       io.emit('tiktok_event', {
         type: 'chat',
-        user: data.uniqueId || data.nickname || 'Viewer',
-        pic: data.profilePictureUrl || '',
+        user: u.uniqueId || u.nickname || 'Viewer',
+        pic: u.profilePictureUrl || (u.profilePicture && u.profilePicture.url && u.profilePicture.url[0]) || '',
         comment: data.comment || ''
       });
     });
 
     tiktok.on('like', (data) => {
+      const u = data.user || data;
       io.emit('tiktok_event', {
         type: 'like',
-        user: data.uniqueId || data.nickname || 'Viewer',
-        pic: data.profilePictureUrl || '',
+        user: u.uniqueId || u.nickname || 'Viewer',
+        pic: u.profilePictureUrl || (u.profilePicture && u.profilePicture.url && u.profilePicture.url[0]) || '',
         count: data.likeCount || 1
       });
     });
 
     tiktok.on('social', (data) => {
-      const action = String(data.displayType || '').toLowerCase();
+      const u = data.user || data;
+      const action = String(data.displayType || data.action || '').toLowerCase();
       io.emit('tiktok_event', {
         type: action.includes('share') ? 'share' : 'follow',
-        user: data.uniqueId || data.nickname || 'Viewer',
-        pic: data.profilePictureUrl || ''
+        user: u.uniqueId || u.nickname || 'Viewer',
+        pic: u.profilePictureUrl || (u.profilePicture && u.profilePicture.url && u.profilePicture.url[0]) || ''
       });
     });
 
     tiktok.on('gift', (data) => {
       if (data.giftType === 1 && !data.repeatEnd) return;
+      const u = data.user || data;
       io.emit('tiktok_event', {
         type: 'gift',
-        user: data.uniqueId || data.nickname || 'Viewer',
-        pic: data.profilePictureUrl || '',
+        user: u.uniqueId || u.nickname || 'Viewer',
+        pic: u.profilePictureUrl || (u.profilePicture && u.profilePicture.url && u.profilePicture.url[0]) || '',
         giftName: data.giftName || 'Presente',
         diamonds: (data.diamondCount || 1) * (data.repeatCount || 1)
       });
