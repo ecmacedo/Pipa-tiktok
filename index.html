@@ -578,30 +578,63 @@ handleTikTokEvent(JSON.parse(e.data));
 });
 }
 initSSE();
+
 function updateConnUI(connected, username, error) {
-const btn = document.getElementById('btnConn');
-const msg = document.getElementById('statusMsg');
-if (connected) {
-btn.textContent = 🟢 @${username};
-btn.className = 'pill-btn status-on';
-msg.style.color = '#00ff88';
-msg.textContent = Conectado na live de @${username}!;
-setTimeout(() => document.getElementById('modalConn').classList.add('hidden'), 900);
-} else {
-btn.textContent = '🔴 Conectar @';
-btn.className = 'pill-btn status-off';
-if (error) {
-msg.style.color = '#ffbe0b';
-msg.textContent = error;
+  const btn = document.getElementById('btnConn');
+  const msg = document.getElementById('statusMsg');
+  if (connected) {
+    btn.textContent = '🟢 @' + username;
+    btn.className = 'pill-btn status-on';
+    msg.style.color = '#00ff88';
+    msg.textContent = 'Conectado na live de @' + username + '!';
+    setTimeout(function () {
+      document.getElementById('modalConn').classList.add('hidden');
+    }, 900);
+  } else {
+    btn.textContent = '🔴 Conectar @';
+    btn.className = 'pill-btn status-off';
+    if (error) {
+      msg.style.color = '#ffbe0b';
+      msg.textContent = error;
+    }
+  }
 }
-}
-}
-document.getElementById('btnConnectNow').addEventListener('click', async () => {
-const user = document.getElementById('inputUser').value.trim().replace(/^@/, '');
-const msg = document.getElementById('statusMsg');
-if 
- }
- </script>
+
+document.getElementById('btnConnectNow').addEventListener('click', async function () {
+  const user = document.getElementById('inputUser').value.trim().replace(/^@/, '');
+  const msg = document.getElementById('statusMsg');
+  if (!user) {
+    msg.textContent = 'Digite o @ do seu TikTok primeiro.';
+    return;
+  }
+  msg.style.color = '#00f5d4';
+  msg.textContent = 'Conectando em @' + user + '...';
+  try {
+    const res = await fetch('/api/connect?user=' + encodeURIComponent(user));
+    const data = await res.json();
+    updateConnUI(data.connected, data.username, data.error);
+  } catch (err) {
+    msg.style.color = '#ff2a85';
+    msg.textContent = 'Erro de rede ao chamar /api/connect. Tente novamente.';
+  }
+});
+
+document.getElementById('btnConn').addEventListener('click', function () {
+  document.getElementById('modalConn').classList.remove('hidden');
+});
+
+document.getElementById('btnCloseModal').addEventListener('click', function () {
+  document.getElementById('modalConn').classList.add('hidden');
+});
+
+document.getElementById('btnFull').addEventListener('click', function () {
+  const docEl = document.documentElement;
+  if (!document.fullscreenElement && docEl.requestFullscreen) {
+    docEl.requestFullscreen().catch(function () {});
+  } else if (document.exitFullscreen && document.fullscreenElement) {
+    document.exitFullscreen().catch(function () {});
+  }
+});
+</script>
 </body>
 </html>
-
