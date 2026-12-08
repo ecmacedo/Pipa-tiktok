@@ -2,7 +2,6 @@ const express = require('express');
 const http = require('http');
 const path = require('path');
 const { Server } = require('socket.io');
-const { WebcastPushConnection } = require('tiktok-live-connector');
 
 const app = express();
 const server = http.createServer(app);
@@ -13,6 +12,13 @@ app.get('/', (req, res) => {
 });
 
 app.use(express.static(__dirname));
+
+let WebcastPushConnection = null;
+try {
+  ({ WebcastPushConnection } = require('tiktok-live-connector'));
+} catch (err) {
+  console.error('Aviso ao carregar tiktok-live-connector:', err.message);
+}
 
 let activeTikTok = null;
 let currentUsername = '';
@@ -26,6 +32,11 @@ io.on('connection', (socket) => {
     const username = String(rawUsername || '').replace(/^@/, '').trim();
     if (!username) {
       socket.emit('status', { connected: false, error: 'Digite um @ válido.' });
+      return;
+    }
+
+    if (!WebcastPushConnection) {
+      socket.emit('status', { connected: false, error: 'Conector indisponível no servidor.' });
       return;
     }
 
@@ -46,7 +57,7 @@ io.on('connection', (socket) => {
       .then(() => {
         io.emit('status', { connected: true, username });
       })
-      .catch((err) => {
+      .catch(() => {
         io.emit('status', {
           connected: false,
           error: 'Não foi possível conectar. Verifique se a live está aberta agora.'
@@ -98,6 +109,6 @@ io.on('connection', (socket) => {
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
   console.log(`Servidor Pipa Neon rodando na porta ${PORT}`);
 });
