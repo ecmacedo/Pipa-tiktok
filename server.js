@@ -9,10 +9,13 @@ process.on('unhandledRejection', (e) => console.error('Rej:', e));
 let connectorMod = null;
 try {
   connectorMod = require('tiktok-live-connector');
-  if (connectorMod.SignConfig && SIGN_KEY) connectorMod.SignConfig.apiKey = SIGN_KEY;
+  if (connectorMod.SignConfig) {
+    connectorMod.SignConfig.basePath = 'https://eulerstream.com';
+    if (SIGN_KEY) connectorMod.SignConfig.apiKey = SIGN_KEY;
+  }
 } catch (e) {}
 
-const TikTokConn = connectorMod ? (connectorMod.TikTokLiveConnection || connectorMod.WebcastPushConnection) : null;
+const TikTokConn = connectorMod ? (connectorMod.WebcastPushConnection || connectorMod.TikTokLiveConnection) : null;
 let activeTikTok = null;
 let currentUsername = '';
 let sseClients = [];
@@ -20,7 +23,8 @@ let sseClients = [];
 function broadcast(ev, data) {
   const m = `event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`;
   sseClients.forEach((r) => { try { r.write(m); } catch (e) {} });
-}
+      }
+
 
 const HTML_A = `<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
