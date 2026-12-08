@@ -116,7 +116,7 @@ const server = http.createServer(async (req, res) => {
     const user = String(u.searchParams.get('user') || 'everton.celestino3').replace(/^@/, '').trim();
     if (!TikTokConn) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ connected: false, error: 'Conector indisponível' })); return; }
     if (activeTikTok) { try { await activeTikTok.disconnect(); } catch (e) {} activeTikTok = null; currentUsername = ''; }
-    const opts = { processInitialData: false, enableExtendedGiftInfo: true };
+    ;
     if (SIGN_KEY) opts.signApiKey = SIGN_KEY;
     const tk = new TikTokConn(user, opts);
     activeTikTok = tk;
@@ -134,6 +134,8 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ connected: true, username: user }));
     } catch (err) {
       activeTikTok = null; currentUsername = '';
+      const opts = { processInitialData: false, enableExtendedGiftInfo: true, enableRequestPolling: true };
+    
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ connected: false, error: (err && err.message) ? err.message : 'Abra a live de @' + user + ' primeiro' }));
     }
